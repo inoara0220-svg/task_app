@@ -26,3 +26,4 @@
 | [0012](0012-frontend-vite-spa.md) | フロントエンドは React と Vite で作り、フロントエンドサーバーを持たない | 決定 | 2026-11-17 |
 | [0013](0013-api-go.md) | API サーバーは Go で書く | 決定 | 2026-11-17 |
 | [0014](0014-database-postgresql.md) | データベースは PostgreSQL を使う | 決定 | 2026-11-17 |
+| [0015](0015-frontend-hosting-cloudflare.md) | フロントエンドは Cloudflare に置く | 決定 | 2026-11-18 |
