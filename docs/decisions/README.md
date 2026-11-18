@@ -28,3 +28,4 @@
 | [0014](0014-database-postgresql.md) | データベースは PostgreSQL を使う | 決定 | 2026-11-17 |
 | [0015](0015-frontend-hosting-cloudflare.md) | フロントエンドは Cloudflare に置く | 決定 | 2026-11-18 |
 | [0016](0016-frontend-build-github-actions.md) | フロントエンドは GitHub Actions でビルドし、Cloudflare にデプロイする | 決定 | 2026-11-18 |
+| [0017](0017-api-hosting-cloud-run.md) | API サーバーは Cloud Run の東京リージョンに置く | 決定 | 2026-11-18 |
