@@ -31,3 +31,4 @@
 | [0017](0017-api-hosting-cloud-run.md) | API サーバーは Cloud Run の東京リージョンに置く | 決定 | 2026-11-18 |
 | [0018](0018-database-hosting-supabase.md) | データベースは Supabase の東京リージョンに置く | 決定 | 2026-11-18 |
 | [0019](0019-email-resend.md) | メールの送信は Resend を使う | 決定 | 2026-11-18 |
+| [0020](0020-scheduled-jobs.md) | 定期実行は Cloud Scheduler から Cloud Run を呼び、バックアップだけは GitHub Actions で行う | 決定 | 2026-11-23 |
