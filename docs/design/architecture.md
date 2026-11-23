@@ -4,6 +4,10 @@
 
 ## 全体図
 
+動いているときの構成と、デプロイとバックアップの流れを、別の図に分ける。どちらの図も、矢印は呼び出す側から呼ばれる側へ向ける。
+
+### 実行時の構成
+
 ```mermaid
 flowchart LR
   browser["ブラウザ"]
@@ -16,7 +20,6 @@ flowchart LR
   subgraph gcp["Google Cloud（東京）"]
     sched["Cloud Scheduler"]
     run["API サーバー<br/>Go・Cloud Run"]
-    ar["Artifact Registry"]
   end
 
   subgraph sb["Supabase（東京）"]
@@ -25,17 +28,38 @@ flowchart LR
   end
 
   resend["Resend"]
-  gha["GitHub Actions"]
 
   browser -->|"example.com"| fe
   browser -->|"api.example.com<br/>JSON・クッキー"| run
-  run --> pool --> db
-  run -->|"送信"| resend
-  resend -.->|"確認メールなど"| mailbox
   sched -->|"定期処理"| run
-  gha -->|"ビルド・デプロイ"| fe
-  gha -->|"イメージ"| ar
-  ar --> run
+  run --> pool --> db
+  run -->|"送信の依頼"| resend
+  resend -->|"確認メールなど"| mailbox
+```
+
+### デプロイとバックアップ
+
+```mermaid
+flowchart LR
+  gha["GitHub Actions<br/>push・マージ・スケジュールで動く"]
+
+  subgraph cf["Cloudflare"]
+    fe["フロントエンド"]
+  end
+
+  subgraph gcp["Google Cloud（東京）"]
+    ar["Artifact Registry"]
+    run["API サーバー<br/>Cloud Run"]
+  end
+
+  subgraph sb["Supabase（東京）"]
+    db[("PostgreSQL")]
+  end
+
+  gha -->|"dist/ のアップロード<br/>Wrangler"| fe
+  gha -->|"イメージの push"| ar
+  gha -->|"デプロイの指示"| run
+  run -->|"イメージの取得"| ar
   gha -->|"毎日の pg_dump"| db
 ```
 
