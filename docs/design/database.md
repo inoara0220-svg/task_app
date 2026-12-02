@@ -25,7 +25,7 @@ erDiagram
   declarations ||--|{ tasks : "含む"
   tasks ||--o| achievements : "達成される"
   tasks ||--o{ memos : "付けられる"
-  users ||--o{ daily_results : "1日の結果を持つ"
+  declarations ||--o| daily_results : "結果が決まる"
   users ||--o{ posts : "投稿する"
   declarations ||--o| posts : "宣言の投稿になる"
   achievements ||--o| posts : "達成の投稿になる"
@@ -99,8 +99,7 @@ erDiagram
   }
   daily_results {
     bigint id PK
-    bigint user_id FK
-    date date
+    bigint declaration_id FK, UK
     integer declared_count
     integer achieved_count
     text grade
@@ -271,13 +270,12 @@ users の行には3種類ある。
 | 列 | 型 | 制約 | 中身 |
 |---|---|---|---|
 | id | bigint | PRIMARY KEY | 行の番号 |
-| user_id | bigint | NOT NULL、FK → users | 誰の結果か |
-| date | date | NOT NULL | 何日の結果か |
+| declaration_id | bigint | NOT NULL、UNIQUE、FK → declarations | どの宣言の結果か。1つの宣言に、結果は1つまで |
 | declared_count | integer | NOT NULL、`CHECK (declared_count >= 1)` | 宣言したタスクの数。宣言しなかった日は、結果の行を作らない |
 | achieved_count | integer | NOT NULL、`CHECK (achieved_count >= 0)`、`CHECK (achieved_count <= declared_count)` | 達成したタスクの数。1つも達成しなかった日は0 |
 | grade | text | NOT NULL、`CHECK (grade IN ('S', 'A', 'B', 'C', 'D'))` | その日の評価（0004） |
 
-組み合わせの制約：`UNIQUE (user_id, date)`。1日の結果は、1人につき1日に1つ。お試しアカウントで今日の評価を確定し直したときは、同じ行を置き換える（0024）。
+1日の結果は、宣言1つに1つまで（`declaration_id` の UNIQUE）。宣言の表の `UNIQUE (user_id, date)` と合わせて、1人につき1日に1つになる。
 
 `created_at` が、評価を確定した時刻になる。
 
@@ -364,15 +362,17 @@ daily_results には、その日の数（`declared_count`、`achieved_count`）�
 
 ### 1日の結果と宣言のつながり
 
-**決めたこと**：daily_results は宣言を指さず、`user_id` と `date` を直接持つ。
+**決めたこと**：daily_results は `declaration_id` で宣言を指す。ユーザーと日付は、宣言の行から読む。
 
-宣言と1日の結果は1対1なので、`declaration_id` で宣言を指し、ユーザーと日付は宣言の行から読む形が自然である。しかし、お試しアカウントの「宣言に戻る」（0024）では、今日の宣言を消しても、1日の結果は次に確定するまで残す。宣言を指す外部キーを付けると、宣言と一緒に結果も消えてしまうので、daily_results には `user_id` と `date` を直接持たせる。
+宣言と1日の結果は1対1なので、宣言を指す形にすれば、ユーザーと日付を2か所に持たずに済む。お試しアカウントの「宣言に戻る」（0024）で今日の宣言を消したときも、1日の結果とその投稿が `ON DELETE CASCADE` で一緒に消えるので、消し忘れが起きない。
+
+`user_id` と `date` を直接持ち、宣言を指さない案は見送った。週・月・年の評価を集計するときに宣言の表と結合せずに済むが、「宣言に戻る」で1日の結果を消す処理を別に書く必要があり、書き忘れると結果だけが残る。結合は、宣言の表の `UNIQUE (user_id, date)` の索引で引けるので、手間の差は小さい。
 
 ### 週・月・年・全期間の評価の数え方
 
-**決めたこと**：合計の表は作らず、見るときに、その期間の daily_results の行を合計する（0023）。今日の分は、その時点の達成の数を足す。
+**決めたこと**：合計の表は作らず、見るときに、その期間の宣言につながった daily_results の行を合計する（0023）。今日の分は、その時点の達成の数を足す。
 
-週・月・全期間の合計を持つ表を作り、1日の結果を作るたびに足し込んでおく案は見送った。表が1つ増えるうえに、お試しアカウントで1日の結果を置き換えたときなどに、合計を直し忘れると数が食い違うためである。daily_results は1人につき1日1行なので、1年使っても365行にしかならない。`UNIQUE (user_id, date)` で索引も自動で作られるので、その期間の行はすぐに見つかり、合計する時間も、行を読む時間に比べてごくわずかである。
+週・月・全期間の合計を持つ表を作り、1日の結果を作るたびに足し込んでおく案は見送った。表が1つ増えるうえに、お試しアカウントの「宣言に戻る」で1日の結果を消したときなどに、合計を直し忘れると数が食い違うためである。1日の結果は1人につき1日1行なので、1年使っても365行にしかならない。宣言の表の `UNIQUE (user_id, date)` の索引でその期間の宣言はすぐに見つかり、結果も `declaration_id` の UNIQUE の索引でたどれるので、合計する時間も、行を読む時間に比べてごくわずかである。
 
 ### メモを書いた人の持ち方
 
