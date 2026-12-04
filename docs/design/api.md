@@ -32,7 +32,7 @@ API は、何に対して（URL）、何をするか（メソッド）の組み�
 |---|---|---|---|---|
 | ユーザーを登録する（確認メールを送る） | POST /auth/signup | | S-01 | F-01、F-07 |
 | ログインする | POST /auth/login | | S-02 | F-02 |
-| ログアウトする | POST /auth/logout | 要る | S-16 | F-02 |
+| ログアウトする | POST /auth/logout | | S-16 | F-02 |
 | お試しアカウントを作ってログインする | POST /auth/demo-login | | S-01 | F-08 |
 | Google の同意画面に移る | GET /auth/google | | S-01、S-02 | F-01、F-02 |
 | Google から戻ってくる | GET /auth/google/callback | | （Google から） | F-01、F-02 |

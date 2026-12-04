@@ -12,7 +12,9 @@ info:
     - 時刻は UTC の文字列で返す（例：`2026-12-01T15:00:00Z`）。端末の時刻に直して表示するのはフロントエンドが受け持つ
     - 日付は `YYYY-MM-DD` の文字列で返す（例：`2026-12-01`）。日付は瞬間ではなくカレンダーの1日なので、時刻の部分を付けない
     - 「今日」は、サーバーの時計の今の時刻を、そのユーザーのタイムゾーン（`users.time_zone`）で日付に直したものとする。フロントエンドからは日付を送らない（0002）
-    - ログイン状態はクッキーで送る
+    - ログイン状態はクッキーで送る。ログインに成功したら、サーバーは sessions に行を作り、`Set-Cookie` でクッキーを渡す
+    - ログインした状態を作る API の成功の返事は、204（中身なし）にする。ログインの後に開く画面は、どれも開いたときに `GET /me` を呼ぶので、返事に自分の情報を入れても使われないため
+    - 登録されているメールアドレスかどうかを、他人に調べられないようにする。登録・確認メールの再送・パスワードの再設定の申請は、アドレスの状態に関係なく同じ返事にし、違いはそのアドレスに送るメールの中身で伝える
 
     ## 状態コード
 
@@ -26,6 +28,7 @@ info:
     | 403 | ログインはしているが、許されない操作 |
     | 404 | 見つからない。ほかのユーザーのもので、見る・触る権限がないときも 404 にする（あるかどうかを教えないため） |
     | 409 | 今の状態とぶつかる |
+    | 429 | 何度も失敗した、または短い間に頼みすぎたので、しばらく受け付けない |
 
     ## 失敗したときの返事
 
@@ -41,12 +44,187 @@ security:
   - session: []
 
 tags:
+  - name: 登録とログイン
+    description: ログインしていなくても呼べる（ログアウトも、ログインしていないときに呼んでよい）
   - name: 宣言・達成・メモ
     description: 宣言の画面（S-12）とタイムラインから使う
   - name: お試しアカウントだけ
     description: お試しアカウントの宣言の画面にだけ出るボタンから使う。お試しアカウントでなければ 403 で断る（0024）
 
 paths:
+  /auth/signup:
+    post:
+      tags: [登録とログイン]
+      operationId: signup
+      summary: ユーザーを登録する（確認メールを送る）
+      description: |
+        アドレスの状態によってサーバーの中でやることを変えるが、返事はどれも 204 にする（登録されているかを他人に調べられないようにするため）。
+
+        | アドレスの状態 | サーバーの中でやること |
+        |---|---|
+        | 使われていない | ユーザーを確認前の状態で作り、確認メールを送る。アイコンは「まだ設定していない」アイコンを入れる |
+        | 確認前のユーザーがいる | ユーザー名とパスワードを今回の入力で書き換え、前に送ったリンクを使えなくして、確認メールを送り直す。先に他人がそのアドレスで登録していても、最後にリンクを開いた持ち主のパスワードになるようにするため |
+        | 確認済みのユーザーがいる（Google だけの人も含む） | 何も作らず、「このアドレスはもう登録されています。ログインするか、パスワードを再設定してください」というメールを送る（0005） |
+
+        `time_zone` は、フロントエンドが端末の設定から読んで付ける（0002）。
+
+        - 400 `invalid_user_name`・`invalid_email`・`invalid_password`（8文字未満）・`invalid_time_zone`
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_name, email, password, time_zone]
+              properties:
+                user_name: { type: string, minLength: 1 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                time_zone: { $ref: '#/components/schemas/TimeZone' }
+            example:
+              user_name: あらた
+              email: a@example.com
+              password: correct-horse
+              time_zone: Asia/Tokyo
+      responses:
+        '204': { description: 受け付けた（フロントエンドは S-03 に移る） }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /auth/resend-verification:
+    post:
+      tags: [登録とログイン]
+      operationId: resendVerification
+      summary: 確認メールを再送する
+      description: |
+        確認前のユーザーがいれば確認メールを送り直し、いなければ何もしない。どちらでも 204 を返す。
+        前に送ってから1分たっていなければ、送らずに 204 を返す（email_tokens の `created_at` で確かめる）。
+
+        - 400 `invalid_email`
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailInput' }
+      responses:
+        '204': { description: 受け付けた }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /auth/verify-email:
+    post:
+      tags: [登録とログイン]
+      operationId: verifyEmail
+      summary: メールのリンクを確かめる
+      description: |
+        メールのリンクはフロントエンドの S-06 を開き、S-06 が URL のトークンをこの API に送る。リンクが直接 API を呼ぶ形にしないのは、メールのサービスのウイルスチェックなどが本人より先にリンクを自動で開くことがあり、そのアクセスでトークンが使われてしまうため。
+
+        | `purpose` | やること |
+        |---|---|
+        | `verify_email` | 確認済みにして、ログインした状態を作る（`Set-Cookie`） |
+        | `change_email` | メールアドレスを新しいものに書き換える。ログインした状態は作らない |
+
+        - 400 `token_expired`：期限切れ（F-58）
+        - 400 `token_invalid`：ない、またはもう使った
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenInput' }
+      responses:
+        '200':
+          description: 確かめた。どちらの確認だったかを返す（S-06 の移り先が変わるため）
+          headers:
+            Set-Cookie:
+              description: '`verify_email` のときだけ、ログイン状態のクッキー'
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [purpose]
+                properties:
+                  purpose:
+                    type: string
+                    enum: [verify_email, change_email]
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /auth/login:
+    post:
+      tags: [登録とログイン]
+      operationId: login
+      summary: ログインする
+      description: |
+        次の順番で確かめる。
+
+        | 順番 | 確かめること | だめなとき |
+        |---|---|---|
+        | 1 | `locked_until` が過ぎているか | 429 `too_many_attempts` |
+        | 2 | アドレスとパスワードが合っているか（Google だけの人は照らすパスワードがないので合わない） | 401 `invalid_credentials`。`failed_login_count` を1増やし、決まった回数に届いたら `locked_until` を入れる（回数と時間は詳細設計） |
+        | 3 | メールアドレスの確認が済んでいるか | 403 `email_not_verified`（フロントエンドは S-03 に移る） |
+        | 4 | 成功 | `failed_login_count` を0に戻し、ログインした状態を作る |
+
+        3 を 2 の後にするのは、パスワードが合っていない人に確認前だと教えると、登録されていることが分かってしまうため。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '204':
+          description: ログインした
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/logout:
+    post:
+      tags: [登録とログイン]
+      operationId: logout
+      summary: ログアウトする
+      description: |
+        sessions の行を消し、クッキーを消すように返す。ログインしていないときも 204 を返す。呼んだ後は「ログインしていない」という同じ状態になるため。
+      security: []
+      responses:
+        '204': { description: ログアウトした（または、もともとログインしていなかった） }
+
+  /auth/demo-login:
+    post:
+      tags: [登録とログイン]
+      operationId: demoLogin
+      summary: お試しアカウントを作ってログインする
+      description: |
+        押した人専用のお試しアカウントを作り、サンプルのユーザーと相互フォローにして、ログインした状態を作る（0024）。アイコンは「まだ設定していない」アイコンを入れる。お試しアカウントは日付が変わったら消すので、タイムゾーンを受け取る。
+
+        - 400 `invalid_time_zone`
+        - 429 `too_many_requests`：短い間に作られすぎた（上限の値と、何ごとに数えるかは詳細設計）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [time_zone]
+              properties:
+                time_zone: { $ref: '#/components/schemas/TimeZone' }
+      responses:
+        '204':
+          description: ログインした
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /declarations/today:
     get:
       tags: [宣言・達成・メモ]
@@ -273,6 +451,11 @@ components:
       name: session
       description: ログイン状態を表すクッキー。名前と属性は詳細設計で決める
 
+  headers:
+    SessionCookie:
+      description: ログイン状態のクッキー
+      schema: { type: string }
+
   parameters:
     taskId:
       name: taskId
@@ -304,6 +487,25 @@ components:
         error:
           code: already_declared
           message: 今日はもう宣言しています
+
+    TimeZone:
+      type: string
+      description: タイムゾーンの名前（IANA の名前）。正しい名前かは API で確かめる
+      example: Asia/Tokyo
+
+    EmailInput:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+
+    TokenInput:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: メールのリンクに入っている使い捨ての文字列
 
     Grade:
       type: string
@@ -421,7 +623,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
-      description: ログインしていない（`code` は `unauthorized`）
+      description: ログインしていない（`code` は `unauthorized`）。ログインの API では、アドレスかパスワードが違う（`invalid_credentials`）
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -437,6 +639,11 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     Conflict:
       description: 今の状態とぶつかる
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: 何度も失敗した、または短い間に頼みすぎた。しばらくしてからもう一度試してもらう
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
