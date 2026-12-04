@@ -1,0 +1,442 @@
+openapi: 3.1.0
+info:
+  title: task_app API
+  version: 0.1.0
+  description: |
+    API サーバー（Go、0013）が受け付けるリクエストの、送るもの・返すもの・失敗したときの返事を書く。
+    API の一覧と、URL の書き方の決まりは `api.md` にある。
+
+    ## 共通の決まり
+
+    - 送るものと返すものは JSON にする
+    - 時刻は UTC の文字列で返す（例：`2026-12-01T15:00:00Z`）。端末の時刻に直して表示するのはフロントエンドが受け持つ
+    - 日付は `YYYY-MM-DD` の文字列で返す（例：`2026-12-01`）。日付は瞬間ではなくカレンダーの1日なので、時刻の部分を付けない
+    - 「今日」は、サーバーの時計の今の時刻を、そのユーザーのタイムゾーン（`users.time_zone`）で日付に直したものとする。フロントエンドからは日付を送らない（0002）
+    - ログイン状態はクッキーで送る
+
+    ## 状態コード
+
+    | コード | 意味 |
+    |---|---|
+    | 200 | 成功して、中身を返す |
+    | 201 | 新しく作った |
+    | 204 | 成功して、返すものはない |
+    | 400 | 送られた中身がおかしい |
+    | 401 | ログインしていない |
+    | 403 | ログインはしているが、許されない操作 |
+    | 404 | 見つからない。ほかのユーザーのもので、見る・触る権限がないときも 404 にする（あるかどうかを教えないため） |
+    | 409 | 今の状態とぶつかる |
+
+    ## 失敗したときの返事
+
+    失敗したときは、状態コードに加えて `Error` の形で返す。`code` は、フロントエンドが原因を見分けるためのもの、`message` は人が読むためのもの。同じ状態コードでも原因が複数あるので（409 の `already_achieved` と `day_closed` など）、`code` で見分ける。各 API で返しうる `code` は、その API の説明に書く。
+
+servers:
+  - url: http://localhost:8080
+    description: 手元の開発環境（ポートは環境構築で決める）
+  - url: https://api.example.com
+    description: 本番（ドメインの名前は未定。0021）
+
+security:
+  - session: []
+
+tags:
+  - name: 宣言・達成・メモ
+    description: 宣言の画面（S-12）とタイムラインから使う
+  - name: お試しアカウントだけ
+    description: お試しアカウントの宣言の画面にだけ出るボタンから使う。お試しアカウントでなければ 403 で断る（0024）
+
+paths:
+  /declarations/today:
+    get:
+      tags: [宣言・達成・メモ]
+      operationId: getTodayDeclaration
+      summary: 今日の宣言を取る（タスク、達成、暫定評価と数）
+      description: |
+        宣言の画面（S-12）を開いたときに呼ぶ。画面に要るものを1回で全部返す。
+        まだ宣言していなければ `declaration` は `null`、1日の結果がまだなければ `daily_result` は `null`。
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Today' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      tags: [お試しアカウントだけ]
+      operationId: deleteTodayDeclaration
+      summary: 今日の宣言を消す（「宣言に戻る」）
+      description: |
+        今日の宣言を消す。タスク・達成・メモ・1日の結果と、それらの投稿は、DB の `ON DELETE CASCADE` で一緒に消える（0024）。
+        宣言がないときも 204 を返す。呼んだ後は「宣言前」という同じ状態になるので、失敗にする理由がないため。
+
+        - 403 `not_demo`：お試しアカウントではない
+      responses:
+        '204': { description: 消した（または、もともと宣言がなかった） }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /declarations:
+    post:
+      tags: [宣言・達成・メモ]
+      operationId: createDeclaration
+      summary: 宣言を作る
+      description: |
+        成功したら、`GET /declarations/today` と同じ形を返す。フロントエンドは取り直さずに宣言後の画面を出せる。
+
+        - 400 `invalid_tasks`：タスクが0個、空のタイトル、長すぎるなど（上限の数は詳細設計で決める）
+        - 409 `already_declared`：今日はもう宣言している
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tasks]
+              properties:
+                tasks:
+                  type: array
+                  minItems: 1
+                  items: { type: string, minLength: 1 }
+                  description: 宣言するタスクのタイトル。並べた順に表示する
+            example:
+              tasks: [英単語を50個, ジムに行く]
+      responses:
+        '201':
+          description: 宣言した
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Today' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tasks/{taskId}/achievement:
+    parameters:
+      - $ref: '#/components/parameters/taskId'
+    post:
+      tags: [宣言・達成・メモ]
+      operationId: recordAchievement
+      summary: 達成を記録する
+      description: |
+        送るものはない。どのタスクかは URL で、誰かはクッキーで分かる。
+        記録した後の数と暫定の評価を返す。画面の「2/3・B」の表示を、取り直さずに新しくするため。
+
+        同じタスクの記録がほぼ同時に2回届いたときは、DB の `achievements.task_id` の UNIQUE が2回目を断る。API はそれを 500 ではなく 409 `already_achieved` にして返す。
+
+        - 404 `not_found`：タスクがない、または自分のタスクではない
+        - 409 `already_achieved`：もう達成を記録してある
+        - 409 `day_closed`：そのタスクが今日の分ではない、またはその日の1日の結果がもうある（F-54）
+      responses:
+        '201':
+          description: 記録した
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Progress' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [宣言・達成・メモ]
+      operationId: cancelAchievement
+      summary: 達成を取り消す
+      description: |
+        消す操作だが 204 ではなく 200 にして、取り消した後の数と暫定の評価を返す。画面の表示を新しくするのに要るため。
+
+        - 404 `not_found`：タスクがない、または自分のタスクではない
+        - 409 `not_achieved`：達成を記録していない
+        - 409 `day_closed`：そのタスクが今日の分ではない、またはその日の1日の結果がもうある（F-54）
+      responses:
+        '200':
+          description: 取り消した
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Progress' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tasks/{taskId}/memos:
+    parameters:
+      - $ref: '#/components/parameters/taskId'
+    get:
+      tags: [宣言・達成・メモ]
+      operationId: listMemos
+      summary: タスクのメモを取る
+      description: |
+        古い順に、全部返す（1つのタスクに付くメモは数個なので、ページに分けない）。
+        ほかのユーザーのタスクのメモは、見ている人がそのユーザーの公開範囲（F-30）に入っていれば返す。
+
+        - 404 `not_found`：タスクがない、または公開範囲の外
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [memos]
+                properties:
+                  memos:
+                    type: array
+                    items: { $ref: '#/components/schemas/Memo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [宣言・達成・メモ]
+      operationId: createMemo
+      summary: タスクにメモを付ける
+      description: |
+        メモを付けられるのは、タスクを宣言した本人だけ。日付の締め切りはない（F-54 で締め切るのは達成とタスクの追加だけで、メモは F-13 で後から編集・削除もできるため）。
+
+        - 400 `invalid_body`：空、または長すぎる（上限は詳細設計で決める）
+        - 404 `not_found`：タスクがない、または自分のタスクではない
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemoInput' }
+      responses:
+        '201':
+          description: 付けた
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /memos/{memoId}:
+    parameters:
+      - $ref: '#/components/parameters/memoId'
+    patch:
+      tags: [宣言・達成・メモ]
+      operationId: updateMemo
+      summary: メモを直す
+      description: |
+        - 400 `invalid_body`：空、または長すぎる
+        - 404 `not_found`：メモがない、または自分のメモではない
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemoInput' }
+      responses:
+        '200':
+          description: 直した（`updated_at` が入る）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [宣言・達成・メモ]
+      operationId: deleteMemo
+      summary: メモを消す
+      description: |
+        消しても新しく計算する値がないので、何も返さない。
+
+        - 404 `not_found`：メモがない、または自分のメモではない
+      responses:
+        '204': { description: 消した }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /daily-results:
+    post:
+      tags: [お試しアカウントだけ]
+      operationId: confirmDailyResult
+      summary: 今日の評価を確定する（1日の結果を作る）
+      description: |
+        1日の区切り（F-51）と同じ処理を、そのユーザーの今日の分にだけ行い、1日の結果を作って投稿する（0024）。
+        返す形は、`GET /declarations/today` の `daily_result` と同じ。
+
+        - 403 `not_demo`：お試しアカウントではない。隠すものがないので、意味どおり 403 にする
+        - 409 `not_declared`：今日まだ宣言していない
+        - 409 `already_confirmed`：今日の1日の結果がもうある
+      responses:
+        '201':
+          description: 確定した
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailyResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: session
+      description: ログイン状態を表すクッキー。名前と属性は詳細設計で決める
+
+  parameters:
+    taskId:
+      name: taskId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    memoId:
+      name: memoId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: 原因を見分けるための名前
+            message:
+              type: string
+              description: 人が読むための説明
+      example:
+        error:
+          code: already_declared
+          message: 今日はもう宣言しています
+
+    Grade:
+      type: string
+      enum: [S, A, B, C, D]
+      description: 評価（0004）
+
+    Progress:
+      type: object
+      description: 今日の数と暫定の評価
+      required: [achieved_count, declared_count, grade]
+      properties:
+        achieved_count: { type: integer, minimum: 0 }
+        declared_count: { type: integer, minimum: 1 }
+        grade: { $ref: '#/components/schemas/Grade' }
+      example:
+        achieved_count: 2
+        declared_count: 3
+        grade: B
+
+    Task:
+      type: object
+      required: [id, title, achieved, memo_count]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        achieved:
+          type: boolean
+          description: 達成を記録してあるか
+        memo_count:
+          type: integer
+          minimum: 0
+          description: 付いているメモの数。📝 の表示に使う。メモの中身は `GET /tasks/{taskId}/memos` で取る
+
+    Declaration:
+      type: object
+      required: [id, tasks, achieved_count, declared_count, grade]
+      properties:
+        id: { type: integer, format: int64 }
+        tasks:
+          type: array
+          items: { $ref: '#/components/schemas/Task' }
+        achieved_count: { type: integer, minimum: 0 }
+        declared_count: { type: integer, minimum: 1 }
+        grade: { $ref: '#/components/schemas/Grade' }
+
+    DailyResult:
+      type: object
+      description: 1日の結果
+      required: [declared_count, achieved_count, grade]
+      properties:
+        declared_count: { type: integer, minimum: 1 }
+        achieved_count: { type: integer, minimum: 0 }
+        grade: { $ref: '#/components/schemas/Grade' }
+
+    Today:
+      type: object
+      required: [date, closes_at, declaration, daily_result]
+      properties:
+        date:
+          type: string
+          format: date
+          description: そのユーザーの今日の日付
+        closes_at:
+          type: string
+          format: date-time
+          description: 次の 0:00 の時刻（UTC）。「今日の締め切り 23:59（あと〇時間〇分）」の表示に使う
+        declaration:
+          description: 今日の宣言。まだ宣言していなければ null
+          oneOf:
+            - $ref: '#/components/schemas/Declaration'
+            - type: 'null'
+        daily_result:
+          description: 今日の1日の結果。まだなければ null
+          oneOf:
+            - $ref: '#/components/schemas/DailyResult'
+            - type: 'null'
+      example:
+        date: '2026-12-01'
+        closes_at: '2026-12-01T15:00:00Z'
+        declaration:
+          id: 12
+          tasks:
+            - { id: 31, title: 英単語を50個, achieved: true, memo_count: 1 }
+            - { id: 32, title: ジムに行く, achieved: false, memo_count: 0 }
+          achieved_count: 1
+          declared_count: 2
+          grade: C
+        daily_result: null
+
+    Memo:
+      type: object
+      required: [id, body, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at:
+          oneOf:
+            - { type: string, format: date-time }
+            - { type: 'null' }
+          description: 直した時刻。まだ直していなければ null
+
+    MemoInput:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1 }
+      example:
+        body: 50個じゃなくて30個の間違い
+
+  responses:
+    BadRequest:
+      description: 送られた中身がおかしい
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: ログインしていない（`code` は `unauthorized`）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: ログインはしているが、許されない操作
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: 見つからない（権限がないときも含む）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: 今の状態とぶつかる
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
