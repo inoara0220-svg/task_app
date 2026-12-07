@@ -57,6 +57,7 @@ erDiagram
     bigint user_id FK
     text token_hash UK
     timestamptz expires_at
+    timestamptz reauthenticated_at
     timestamptz created_at
   }
   email_tokens {
@@ -200,6 +201,7 @@ users の行には3種類ある。
 | user_id | bigint | NOT NULL、FK → users | 誰のログイン状態か |
 | token_hash | text | NOT NULL、UNIQUE | クッキーに入れる値を、ハッシュにしたもの |
 | expires_at | timestamptz | NOT NULL | いつ切れるか。使うたびに先へ延ばす |
+| reauthenticated_at | timestamptz | | このログイン状態で、本人だと確かめ直した時刻（メールアドレスの変更と退会の前。api.md）。確かめ直していなければ空 |
 
 ログアウトしたら、その行を消す。
 

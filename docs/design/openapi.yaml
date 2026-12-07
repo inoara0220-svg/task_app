@@ -48,6 +48,8 @@ security:
 tags:
   - name: 登録とログイン
     description: ログインしていなくても呼べる（ログアウトも、ログインしていないときに呼んでよい）
+  - name: 自分のアカウント
+    description: ログインしているユーザー自身の情報と設定
   - name: 宣言・達成・メモ
     description: 宣言の画面（S-12）とタイムラインから使う
   - name: お試しアカウントだけ
@@ -107,7 +109,14 @@ paths:
         `state` は、ログインの CSRF を防ぐために使う。
 
         ログインした後に、開こうとしていた画面に戻す（screens.md の画面に共通の決まり）ための行き先は、フロントエンドが移る前にブラウザに覚えておく。サーバーには渡さない。
+
+        `purpose=reauth` のときは、ログインしている本人を Google で確かめ直す（メールアドレスの変更と退会の前。`POST /me/reauth` の Google 版）。Google にパスワードを入れ直させるために `max_age` を付けて移らせ、`purpose` は `state` と一緒にクッキーに入れておく。Google が `max_age` に従い、ID トークンに `auth_time` を入れるかは、詳細設計で確かめる。
       security: []
+      parameters:
+        - name: purpose
+          in: query
+          description: 確かめ直しのときだけ `reauth` を付ける（ログインが要る）
+          schema: { type: string, enum: [reauth] }
       responses:
         '302':
           description: Google の同意画面へ移る
@@ -137,6 +146,8 @@ paths:
         | 同意画面でキャンセルした、または `state` が合わない | 何もしない | S-02（「Google でのログインに失敗しました」） |
 
         S-09 の入力欄に最初から入れておく Google の名前の渡し方は、詳細設計で決める。
+
+        `purpose=reauth` で始めたときは、上の表の代わりに次のとおりにする。ID トークンの `sub` がログインしている本人の `google_sub` と同じで、`auth_time` が数分以内なら、今のログイン状態（sessions の行）の `reauthenticated_at` に時刻を入れて、元の画面（S-17 か S-18）に戻す。違えば記録せずに元の画面に戻し、「確認できませんでした」と出す。
       security: []
       parameters:
         - { name: code, in: query, schema: { type: string } }
@@ -211,7 +222,8 @@ paths:
         | `verify_email` | 確認済みにして、ログインした状態を作る（`Set-Cookie`） |
         | `change_email` | メールアドレスを新しいものに書き換える。ログインした状態は作らない |
 
-        - 400 `token_expired`：期限切れ（F-58）
+        - 400 `token_expired`：登録の確認のリンクの期限切れ（F-58。フロントエンドは S-03 に移る）
+        - 400 `change_email_token_expired`：メールアドレスの変更のリンクの期限切れ（F-58。フロントエンドは、ログインしていれば S-17、していなければ S-02 に移り、もう一度変更してもらう）
         - 400 `token_invalid`：ない、またはもう使った
       security: []
       requestBody:
@@ -365,6 +377,155 @@ paths:
           headers:
             Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /me:
+    get:
+      tags: [自分のアカウント]
+      operationId: getMe
+      summary: 自分を取る
+      description: |
+        画面を開いたときに、ログインしているかどうかと、画面の出し分けに要ることを知るために呼ぶ。DB の `id` は返さない（ほかのユーザーをフレンドID で指すのと同じく、DB の中の番号を外に出さないため）。
+
+        フロントエンドは、返ってきた `time_zone` が端末のタイムゾーンと違えば、`PATCH /me` で送り直す（0002。お試しアカウントは送らない）。
+
+        - 401 `unauthorized`：ログインしていない
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [自分のアカウント]
+      operationId: updateMe
+      summary: アイコン・ユーザー名・公開範囲・タイムゾーンを変える
+      description: |
+        変えたいものだけを送る。
+
+        - 400 `invalid_icon`・`invalid_user_name`・`invalid_visibility`・`invalid_time_zone`
+        - 403 `demo_not_allowed`：お試しアカウント（0024）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                icon: { type: string }
+                user_name: { type: string, minLength: 1 }
+                visibility: { $ref: '#/components/schemas/Visibility' }
+                time_zone: { $ref: '#/components/schemas/TimeZone' }
+            example:
+              visibility: public
+      responses:
+        '200':
+          description: 変えた
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      tags: [自分のアカウント]
+      operationId: deleteMe
+      summary: 退会する
+      description: |
+        確かめ直し（`POST /me/reauth`、または `GET /auth/google?purpose=reauth`）から数分以内でなければ断る。users の行を消し、関係する行は `ON DELETE CASCADE` で一緒に消える（0025）。クッキーを消すように返す。
+
+        - 403 `reauth_required`：確かめ直していない、または数分を過ぎた
+        - 403 `demo_not_allowed`：お試しアカウント
+      responses:
+        '204': { description: 退会した }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /me/reauth:
+    post:
+      tags: [自分のアカウント]
+      operationId: reauthenticate
+      summary: パスワードで本人だと確かめ直す
+      description: |
+        メールアドレスの変更と退会の前に、操作しているのが本人であることを、パスワードでもう一度確かめる（要件定義書のセキュリティ）。成功したら、今のログイン状態（sessions の行）の `reauthenticated_at` に時刻を入れる。Google だけで登録した人は、`GET /auth/google?purpose=reauth` を使う。何分以内を有効にするかは詳細設計で決める。
+
+        - 403 `wrong_password`：パスワードが違う。ログインの失敗と同じく `failed_login_count` を数える
+        - 403 `no_password`：パスワードを持っていない（Google だけで登録した人）
+        - 429 `too_many_attempts`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        '204': { description: 確かめ直した }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /me/email-changes:
+    post:
+      tags: [自分のアカウント]
+      operationId: requestEmailChange
+      summary: メールアドレスの変更を申し込む
+      description: |
+        確かめ直しから数分以内でなければ断る。新しいアドレスに確認メールを送り（email_tokens の `change_email`）、リンクを開くまでは変えない（F-04）。
+        新しいアドレスがほかのユーザーに使われていても、返事は同じ 204 にし、そのアドレスに「このアドレスはすでに使われています」というメールを送る（登録されているかを調べられないようにするため）。
+
+        - 400 `invalid_email`
+        - 400 `same_email`：今のアドレスと同じ
+        - 403 `reauth_required`：確かめ直していない、または数分を過ぎた
+        - 403 `demo_not_allowed`：お試しアカウント
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_email]
+              properties:
+                new_email: { type: string, format: email }
+      responses:
+        '204': { description: 受け付けた }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /me/password:
+    patch:
+      tags: [自分のアカウント]
+      operationId: changePassword
+      summary: パスワードを変える
+      description: |
+        今のパスワードを入れてもらうことが本人の確かめ直しになるので、`reauthenticated_at` は見ない。
+        変えたら、今のログイン状態だけを残して、そのユーザーのほかのログイン状態をすべて消す（パスワードを盗まれて他人がログインしていた場合に、追い出せるようにするため。今の端末は本人だと確かめたばかりなので残す）。
+
+        - 400 `invalid_password`：新しいパスワードが8文字未満
+        - 403 `wrong_password`：今のパスワードが違う。ログインの失敗と同じく `failed_login_count` を数える（ログイン状態を盗んだ人が、ここでパスワードを試せないようにするため）
+        - 403 `no_password`：パスワードを持っていない（Google だけで登録した人）
+        - 403 `demo_not_allowed`：お試しアカウント
+        - 429 `too_many_attempts`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8 }
+      responses:
+        '204': { description: 変えた }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /declarations/today:
@@ -648,6 +809,43 @@ components:
         token:
           type: string
           description: メールのリンクに入っている使い捨ての文字列
+
+    Visibility:
+      type: string
+      enum: [public, mutual, private]
+      description: 公開範囲（0022）。全員・相互フォローのみ・非公開
+
+    Me:
+      type: object
+      required: [friend_code, user_name, icon, email, visibility, time_zone, is_demo, has_password, has_google]
+      properties:
+        friend_code: { type: string }
+        user_name: { type: string }
+        icon: { type: string }
+        email:
+          description: お試しアカウントは null
+          oneOf:
+            - { type: string, format: email }
+            - { type: 'null' }
+        visibility: { $ref: '#/components/schemas/Visibility' }
+        time_zone: { $ref: '#/components/schemas/TimeZone' }
+        is_demo: { type: boolean }
+        has_password:
+          type: boolean
+          description: パスワードを持っているか。S-17 でパスワードの欄を出すかと、確かめ直しの方法を決めるのに使う
+        has_google:
+          type: boolean
+          description: Google でのログインを持っているか
+      example:
+        friend_code: K7Q2MX
+        user_name: あらた
+        icon: unset
+        email: a@example.com
+        visibility: mutual
+        time_zone: Asia/Tokyo
+        is_demo: false
+        has_password: true
+        has_google: false
 
     Grade:
       type: string
