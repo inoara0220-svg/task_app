@@ -30,6 +30,8 @@ info:
     | 409 | 今の状態とぶつかる |
     | 429 | 何度も失敗した、または短い間に頼みすぎたので、しばらく受け付けない |
 
+    例外として、`GET /auth/google` と `GET /auth/google/callback` は、画面の JavaScript が呼ぶのではなく、ブラウザのページそのものが移動する先である（Google の同意画面をブラウザに表示する必要があるため）。この2つは JSON を返さず、302 で次のページへ移らせる。
+
     ## 失敗したときの返事
 
     失敗したときは、状態コードに加えて `Error` の形で返す。`code` は、フロントエンドが原因を見分けるためのもの、`message` は人が読むためのもの。同じ状態コードでも原因が複数あるので（409 の `already_achieved` と `day_closed` など）、`code` で見分ける。各 API で返しうる `code` は、その API の説明に書く。
@@ -91,6 +93,91 @@ paths:
         '204': { description: 受け付けた（フロントエンドは S-03 に移る） }
         '400': { $ref: '#/components/responses/BadRequest' }
 
+  /auth/google:
+    get:
+      tags: [登録とログイン]
+      operationId: startGoogleLogin
+      summary: Google の同意画面に移る
+      description: |
+        フロントエンドは fetch で呼ばず、ブラウザのページをこの URL に移す。
+
+        1. ランダムな文字列（`state`）を作り、短い間だけ使えるクッキーに入れる
+        2. Google の同意画面の URL に `state` を付けて、302 で移らせる
+
+        `state` は、Google から戻ってきたときに、本人が自分で始めたログインの戻りかを確かめるための合言葉である。これがないと、悪い人が自分の Google ログインの戻りの URL を他人に踏ませて、他人を悪い人のアカウントにログインさせることができる（ログインの CSRF）。
+
+        ログインした後に、開こうとしていた画面に戻す（screens.md の画面に共通の決まり）ための行き先は、フロントエンドが移る前にブラウザに覚えておく。サーバーには渡さない。
+      security: []
+      responses:
+        '302':
+          description: Google の同意画面へ移る
+          headers:
+            Location: { schema: { type: string } }
+            Set-Cookie:
+              description: '`state` を入れた、短い間だけ使えるクッキー'
+              schema: { type: string }
+
+  /auth/google/callback:
+    get:
+      tags: [登録とログイン]
+      operationId: finishGoogleLogin
+      summary: Google から戻ってくる
+      description: |
+        1. `state` が、クッキーに入れたものと同じか確かめる
+        2. `code`（使い捨ての引換券）を Google に見せて、署名入りの証明書（ID トークン）を受け取る。中に `sub`（Google のユーザーの ID）、メールアドレス、確認済みかどうか、名前が入っている
+        3. 次の表のとおりに進む
+
+        | 場面 | やること | 移る先 |
+        |---|---|---|
+        | `sub` が users の `google_sub` にある | ログインした状態を作る | S-11 |
+        | `sub` はないが、同じアドレスの確認済みのユーザーがいる | そのユーザーに `google_sub` を足して、ログインした状態を作る（0005 のアカウントの統合） | S-11 |
+        | `sub` はないが、同じアドレスの確認前のユーザーがいる | パスワードを消して `google_sub` を付け、確認済みにして、ログインした状態を作る（0005） | S-11 |
+        | 誰もいない（初めて） | users の行はまだ作らない（ユーザー名がないため）。Google の情報を、10分だけ使えるクッキーに入れる | S-09 |
+        | Google がアドレスを確認済みにしていない（`email_verified` が false） | 何もしない。Gmail 以外のアドレスで Google アカウントを作り、確認していない人。受け付けると、他人のアドレスで作った Google アカウントで、その人のアカウントに統合されて入れてしまう（0005） | S-01（「この Google アカウントは使えません」） |
+        | 同意画面でキャンセルした、または `state` が合わない | 何もしない | S-02（「Google でのログインに失敗しました」） |
+
+        S-09 の入力欄に最初から入れておく Google の名前の渡し方は、詳細設計で決める。
+      security: []
+      parameters:
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: error, in: query, description: 同意画面でキャンセルしたときに Google が付ける, schema: { type: string } }
+      responses:
+        '302':
+          description: 上の表の移る先へ移る。ログインした状態を作ったときは、ログイン状態のクッキーも渡す
+          headers:
+            Location: { schema: { type: string } }
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+
+  /auth/google/signup:
+    post:
+      tags: [登録とログイン]
+      operationId: googleSignup
+      summary: ユーザー名を決めて、Google での登録を終える
+      description: |
+        `GET /auth/google/callback` で入れておいたクッキーから Google の情報を読んで、users の行を作る。確認済みにし、アイコンは「まだ設定していない」アイコンを入れ、フレンドID を割り振る。あわせて、ログインした状態を作る。
+
+        - 400 `invalid_user_name`・`invalid_time_zone`
+        - 401 `google_signup_expired`：10分のクッキーが切れた、またはない（フロントエンドは S-01 に戻し、「もう一度 Google で登録してください」と出す）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_name, time_zone]
+              properties:
+                user_name: { type: string, minLength: 1 }
+                time_zone: { $ref: '#/components/schemas/TimeZone' }
+      responses:
+        '204':
+          description: 登録してログインした
+          headers:
+            Set-Cookie: { $ref: '#/components/headers/SessionCookie' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /auth/resend-verification:
     post:
       tags: [登録とログイン]
@@ -148,6 +235,63 @@ paths:
                   purpose:
                     type: string
                     enum: [verify_email, change_email]
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /auth/forgot-password:
+    post:
+      tags: [登録とログイン]
+      operationId: forgotPassword
+      summary: パスワードの再設定のメールを送る
+      description: |
+        そのアドレスのユーザーがいれば、再設定のリンクを送る。確認済みの人、確認前の人、Google だけで登録した人（0005：パスワードを足したいときはこの流れを使う）のすべてが対象。いなければ何もしない。どちらでも 204 を返す（画面は「登録されていれば、再設定のメールを送りました」）。
+        前に送ってから1分たっていなければ、送らずに 204 を返す。
+
+        リンクの仕組み：推測できない長いランダムな文字列（トークン）を作り、ハッシュにしたものを email_tokens に、誰の・何のため（`reset_password`）・期限と一緒に保存する。元のトークンはリンクの URL に入れてメールで送る。DB にはハッシュしか置かないので、DB が漏れてもリンクは作れない。
+
+        - 400 `invalid_email`
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailInput' }
+      responses:
+        '204': { description: 受け付けた }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /auth/reset-password:
+    post:
+      tags: [登録とログイン]
+      operationId: resetPassword
+      summary: パスワードを再設定する
+      description: |
+        メールのリンクはフロントエンドの S-05 を開き、S-05 が URL のトークンと、入力された新しいパスワードを送る。リンクが直接 API を呼ぶ形にしない理由は `POST /auth/verify-email` と同じ。
+
+        届いたトークンをハッシュにして email_tokens から探し、目的が合っていて、使用済みでなく、期限内なら、次のことをする。
+
+        - パスワードを書き換え、リンクを使用済みにする（`used_at`）
+        - `failed_login_count` を0に、`locked_until` を空に戻す
+        - 確認前のユーザーなら、確認済みにする（リンクを開けた時点で、アドレスの持ち主だと分かるため）
+        - そのユーザーのログイン状態を、すべての端末で消す（パスワードを盗まれて他人がログインしていた場合に、追い出せるようにするため）
+
+        ログインした状態は作らない（フロントエンドは S-02 に移り、「パスワードを再設定しました」と出す）。
+
+        - 400 `invalid_password`
+        - 400 `token_expired`：期限切れ（F-58。フロントエンドは S-04 に移る）
+        - 400 `token_invalid`：ない、またはもう使った
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 8 }
+      responses:
+        '204': { description: 再設定した }
         '400': { $ref: '#/components/responses/BadRequest' }
 
   /auth/login:
@@ -623,7 +767,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
-      description: ログインしていない（`code` は `unauthorized`）。ログインの API では、アドレスかパスワードが違う（`invalid_credentials`）
+      description: ログインしていない（`code` は `unauthorized`）。ログインの API では、アドレスかパスワードが違う（`invalid_credentials`）。Google での登録では、登録の途中の情報が切れた（`google_signup_expired`）
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
