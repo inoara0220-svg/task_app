@@ -16,6 +16,20 @@ info:
     - ログインした状態を作る API の成功の返事は、204（中身なし）にする。ログインの後に開く画面は、どれも開いたときに `GET /me` を呼ぶので、返事に自分の情報を入れても使われないため
     - 登録されているメールアドレスかどうかを、他人に調べられないようにする。登録・確認メールの再送・パスワードの再設定の申請は、アドレスの状態に関係なく同じ返事にし、違いはそのアドレスに送るメールの中身で伝える
 
+    ## 公開範囲に入っているか
+
+    ほかのユーザーの記録（評価・投稿・メモ・フォロー一覧）を見られるかどうかは、次で決める（0022）。自分自身は、いつでもすべて見られる。サーバーでは、この判断を1つの関数にまとめて、すべての API から使う。
+
+    | 相手の公開範囲 | 見られる人 |
+    |---|---|
+    | `public` | ログインしている全員 |
+    | `mutual` | 相手をフォローしていて、相手からもフォローされている人 |
+    | `private` | 誰も見られない |
+
+    ## 一覧の取り方
+
+    一覧は、新しい順に決まった件数ずつ返す（件数は詳細設計で決める）。続きは、返事の `next_cursor` をクエリの `before` に付けて取る（カーソル方式）。読んでいる間に新しい行が増えても、同じ行が2回出たり飛ばされたりしないようにするため。続きがなければ `next_cursor` は null。`next_cursor` の中身は、最後の行の時刻と番号を1つの文字列にしたもので、フロントエンドは中身を解釈せずにそのまま渡す。
+
     ## 状態コード
 
     | コード | 意味 |
@@ -50,6 +64,8 @@ tags:
     description: ログインしていなくても呼べる（ログアウトも、ログインしていないときに呼んでよい）
   - name: 自分のアカウント
     description: ログインしているユーザー自身の情報と設定
+  - name: ユーザーとフォロー
+    description: ほかのユーザーのプロフィール・評価・投稿・フォロー一覧と、フォロー
   - name: 宣言・達成・メモ
     description: 宣言の画面（S-12）とタイムラインから使う
   - name: お試しアカウントだけ
@@ -528,6 +544,167 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /users/{friendCode}:
+    parameters:
+      - $ref: '#/components/parameters/friendCode'
+    get:
+      tags: [ユーザーとフォロー]
+      operationId: getUser
+      summary: ユーザーのプロフィールを取る（フレンドID での検索にも使う）
+      description: |
+        `can_view` が false のとき（公開範囲の外）は、F-30 のとおりアイコン・ユーザー名・フレンドID・バッジ・フォローの状態だけを返し、`following_count`・`follower_count` は null にする。
+
+        - 404 `not_found`：そのフレンドID のユーザーがいない
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /users/{friendCode}/grades:
+    parameters:
+      - $ref: '#/components/parameters/friendCode'
+    get:
+      tags: [ユーザーとフォロー]
+      operationId: getUserGrades
+      summary: ユーザーの評価を取る（期間を指定して）
+      description: |
+        期間はカレンダーで区切り、週は月曜始まり（0023）。今日の分は、その時点の数を含める（0023）。日付は、評価されるユーザーのタイムゾーンでの日付で数える（宣言の日付がそのユーザーのタイムゾーンで決まっているため）。期間の中に一度も宣言していなければ、`declared_count` は0、`grade` は null。
+
+        - 400 `invalid_period`・`invalid_date`
+        - 403 `not_visible`：公開範囲の外
+        - 404 `not_found`
+      parameters:
+        - name: period
+          in: query
+          required: true
+          schema: { type: string, enum: [day, week, month, year, all] }
+        - name: date
+          in: query
+          description: その期間に入る日付を1つ。省くと、そのユーザーの今日。`all` のときは使わない
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GradeSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /users/{friendCode}/posts:
+    parameters:
+      - $ref: '#/components/parameters/friendCode'
+    get:
+      tags: [ユーザーとフォロー]
+      operationId: listUserPosts
+      summary: ユーザーの投稿を取る
+      description: |
+        新しい順に、決まった件数ずつ返す（一覧の取り方）。
+
+        - 400 `invalid_cursor`
+        - 403 `not_visible`：公開範囲の外
+        - 404 `not_found`
+      parameters:
+        - $ref: '#/components/parameters/before'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /users/{friendCode}/following:
+    parameters:
+      - $ref: '#/components/parameters/friendCode'
+    get:
+      tags: [ユーザーとフォロー]
+      operationId: listFollowing
+      summary: フォロー一覧を取る
+      description: |
+        フォローしたのが新しい順に、決まった件数ずつ返す。
+
+        - 400 `invalid_cursor`
+        - 403 `not_visible`：公開範囲の外
+        - 404 `not_found`
+      parameters:
+        - $ref: '#/components/parameters/before'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /users/{friendCode}/followers:
+    parameters:
+      - $ref: '#/components/parameters/friendCode'
+    get:
+      tags: [ユーザーとフォロー]
+      operationId: listFollowers
+      summary: フォロワー一覧を取る
+      description: |
+        フォローされたのが新しい順に、決まった件数ずつ返す。
+
+        - 400 `invalid_cursor`
+        - 403 `not_visible`：公開範囲の外
+        - 404 `not_found`
+      parameters:
+        - $ref: '#/components/parameters/before'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /me/following/{friendCode}:
+    parameters:
+      - $ref: '#/components/parameters/friendCode'
+    post:
+      tags: [ユーザーとフォロー]
+      operationId: follow
+      summary: フォローする
+      description: |
+        もうフォローしていても 204 を返す。呼んだ後は「フォローしている」という同じ状態になるため。
+
+        - 400 `cannot_follow_self`：自分をフォローしようとした
+        - 404 `not_found`
+      responses:
+        '204': { description: フォローした（または、もともとフォローしていた） }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [ユーザーとフォロー]
+      operationId: unfollow
+      summary: フォローを外す
+      description: |
+        フォローしていなくても 204 を返す。
+
+        - 404 `not_found`
+      responses:
+        '204': { description: フォローを外した（または、もともとフォローしていなかった） }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /declarations/today:
     get:
       tags: [宣言・達成・メモ]
@@ -760,6 +937,16 @@ components:
       schema: { type: string }
 
   parameters:
+    friendCode:
+      name: friendCode
+      in: path
+      required: true
+      schema: { type: string }
+    before:
+      name: before
+      in: query
+      description: 前の返事の `next_cursor`。最初は付けない
+      schema: { type: string }
     taskId:
       name: taskId
       in: path
@@ -846,6 +1033,175 @@ components:
         is_demo: false
         has_password: true
         has_google: false
+
+    UserProfile:
+      type: object
+      required: [friend_code, user_name, icon, badge, is_me, is_following, is_followed_by, can_view, following_count, follower_count]
+      properties:
+        friend_code: { type: string }
+        user_name: { type: string }
+        icon: { type: string }
+        badge:
+          description: 全期間の評価（0004）。一度も宣言していなければ null
+          oneOf:
+            - $ref: '#/components/schemas/Grade'
+            - type: 'null'
+        is_me: { type: boolean }
+        is_following:
+          type: boolean
+          description: 見ている人が、このユーザーをフォローしているか
+        is_followed_by:
+          type: boolean
+          description: このユーザーが、見ている人をフォローしているか
+        can_view:
+          type: boolean
+          description: 記録（評価・投稿・フォロー一覧）まで見られるか（公開範囲）
+        following_count:
+          description: '`can_view` が false なら null'
+          oneOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+        follower_count:
+          description: '`can_view` が false なら null'
+          oneOf:
+            - { type: integer, minimum: 0 }
+            - { type: 'null' }
+
+    UserSummary:
+      type: object
+      required: [friend_code, user_name, icon, badge, is_me, is_following]
+      properties:
+        friend_code: { type: string }
+        user_name: { type: string }
+        icon: { type: string }
+        badge:
+          oneOf:
+            - $ref: '#/components/schemas/Grade'
+            - type: 'null'
+        is_me: { type: boolean }
+        is_following:
+          type: boolean
+          description: 見ている人が、このユーザーをフォローしているか（一覧の中のフォローのボタンに使う。F-40）
+
+    UserPage:
+      type: object
+      required: [users, next_cursor]
+      properties:
+        users:
+          type: array
+          items: { $ref: '#/components/schemas/UserSummary' }
+        next_cursor:
+          oneOf:
+            - { type: string }
+            - { type: 'null' }
+
+    GradeSummary:
+      type: object
+      required: [period, start_date, end_date, declared_count, achieved_count, grade]
+      properties:
+        period: { type: string, enum: [day, week, month, year, all] }
+        start_date:
+          description: '`all` なら null'
+          oneOf:
+            - { type: string, format: date }
+            - { type: 'null' }
+        end_date:
+          description: '`all` なら null'
+          oneOf:
+            - { type: string, format: date }
+            - { type: 'null' }
+        declared_count: { type: integer, minimum: 0 }
+        achieved_count: { type: integer, minimum: 0 }
+        grade:
+          description: 期間の中に一度も宣言していなければ null
+          oneOf:
+            - $ref: '#/components/schemas/Grade'
+            - type: 'null'
+      example:
+        period: week
+        start_date: '2026-12-07'
+        end_date: '2026-12-13'
+        declared_count: 25
+        achieved_count: 21
+        grade: A
+
+    PostUser:
+      type: object
+      required: [friend_code, user_name, icon]
+      properties:
+        friend_code: { type: string }
+        user_name: { type: string }
+        icon: { type: string }
+
+    PostTask:
+      type: object
+      required: [id, title, memo_count]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        memo_count: { type: integer, minimum: 0 }
+
+    Post:
+      type: object
+      description: |
+        投稿。`kind` によって、`declaration`・`achievement`・`daily_result` のどれか1つが入る。プロフィールの投稿の一覧とタイムラインで同じ形を使う。
+      required: [id, kind, created_at, user, like_count, liked_by_me]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [declaration, achievement, daily_result] }
+        created_at: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/PostUser' }
+        like_count: { type: integer, minimum: 0 }
+        liked_by_me: { type: boolean }
+        declaration:
+          type: object
+          required: [date, tasks]
+          properties:
+            date: { type: string, format: date }
+            tasks:
+              type: array
+              items: { $ref: '#/components/schemas/PostTask' }
+        achievement:
+          type: object
+          description: 記録したときの暫定の数と評価。後でタスクが増えても変えない（F-23）
+          required: [task, achieved_count, declared_count, grade]
+          properties:
+            task: { $ref: '#/components/schemas/PostTask' }
+            achieved_count: { type: integer, minimum: 1 }
+            declared_count: { type: integer, minimum: 1 }
+            grade: { $ref: '#/components/schemas/Grade' }
+        daily_result:
+          type: object
+          required: [date, declared_count, achieved_count, grade]
+          properties:
+            date: { type: string, format: date }
+            declared_count: { type: integer, minimum: 1 }
+            achieved_count: { type: integer, minimum: 0 }
+            grade: { $ref: '#/components/schemas/Grade' }
+      example:
+        id: 501
+        kind: achievement
+        created_at: '2026-12-08T03:00:00Z'
+        user: { friend_code: K7Q2MX, user_name: あらた, icon: cat }
+        like_count: 3
+        liked_by_me: false
+        achievement:
+          task: { id: 31, title: 英単語を50個, memo_count: 1 }
+          achieved_count: 2
+          declared_count: 3
+          grade: B
+
+    PostPage:
+      type: object
+      required: [posts, next_cursor]
+      properties:
+        posts:
+          type: array
+          items: { $ref: '#/components/schemas/Post' }
+        next_cursor:
+          oneOf:
+            - { type: string }
+            - { type: 'null' }
 
     Grade:
       type: string
