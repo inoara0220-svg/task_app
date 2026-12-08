@@ -66,6 +66,8 @@ tags:
     description: ログインしているユーザー自身の情報と設定
   - name: ユーザーとフォロー
     description: ほかのユーザーのプロフィール・評価・投稿・フォロー一覧と、フォロー
+  - name: タイムラインといいね
+    description: タイムライン（S-11）と、投稿へのいいね
   - name: 宣言・達成・メモ
     description: 宣言の画面（S-12）とタイムラインから使う
   - name: お試しアカウントだけ
@@ -702,6 +704,60 @@ paths:
         - 404 `not_found`
       responses:
         '204': { description: フォローを外した（または、もともとフォローしていなかった） }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /timeline:
+    get:
+      tags: [タイムラインといいね]
+      operationId: getTimeline
+      summary: タイムラインを取る
+      description: |
+        自分の投稿と、フォローしているユーザーの投稿のうち公開範囲に入っているものを、新しい順に決まった件数ずつ返す（F-34、一覧の取り方）。返す形は `GET /users/{friendCode}/posts` と同じ。
+
+        見るときに、フォローと投稿の表からその場で集める。投稿したときにフォロワーごとのタイムライン用の表へ行を配っておく形は見送った。見るときは速いが、表が1つ増え、フォローを外したときや公開範囲を変えたときに配った行を直す必要がある。想定の規模（数百人）では、見るときに集めても性能の目標に足りる。規模が大きくなって配る形に変えても、この API の形は変わらない。
+
+        - 400 `invalid_cursor`
+      parameters:
+        - $ref: '#/components/parameters/before'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /posts/{postId}/likes:
+    parameters:
+      - name: postId
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    post:
+      tags: [タイムラインといいね]
+      operationId: like
+      summary: いいねを付ける
+      description: |
+        自分の投稿にも付けられる。もう付けていても 204 を返す。
+        フロントエンドは、押した時点で手元の数を変えて表示し、返事を待たない（失敗したら元に戻す）。ほかのユーザーが付けたいいねは、読み込み直したときに反映する（リアルタイムの反映は、要件定義書の範囲で収益化してから作るものにしている）。
+
+        - 404 `not_found`：投稿がない、または公開範囲の外（投稿は DB の番号で指すので、あるかどうかを教えない）
+      responses:
+        '204': { description: 付けた（または、もともと付けていた） }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [タイムラインといいね]
+      operationId: unlike
+      summary: いいねを外す
+      description: |
+        付けていなくても 204 を返す。
+
+        - 404 `not_found`：投稿がない、または公開範囲の外
+      responses:
+        '204': { description: 外した（または、もともと付けていなかった） }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
