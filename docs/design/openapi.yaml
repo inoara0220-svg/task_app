@@ -469,7 +469,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
-  /me/email-changes:
+  /me/email-change-requests:
     post:
       tags: [自分のアカウント]
       operationId: requestEmailChange
