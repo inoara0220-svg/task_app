@@ -42,3 +42,5 @@
 | [0028](0028-oapi-codegen.md) | API サーバーのコードの一部を、OpenAPI の仕様書から oapi-codegen で生成する | 決定 | 2026-12-10 |
 | [0029](0029-net-http.md) | URL の振り分けには、外部のライブラリを使わず Go の標準の net/http を使う | 決定 | 2026-12-10 |
 | [0030](0030-dev-in-container.md) | 開発中の API サーバーも、Docker Compose のコンテナの中で動かす | 決定 | 2026-12-11 |
+| [0031](0031-multi-stage-dockerfile.md) | API サーバーの開発用と本番用のイメージを、1つの Dockerfile の中で段に分けて作る | 決定 | 2026-12-11 |
+| [0032](0032-distroless-base.md) | 本番用のイメージの土台は、distroless の static にする | 決定 | 2026-12-11 |
