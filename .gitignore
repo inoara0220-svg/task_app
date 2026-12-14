@@ -58,3 +58,6 @@ Temporary Items
 
 # End of https://www.toptal.com/developers/gitignore/api/go,macos
 .env
+
+# air がビルドした実行ファイルの置き場所
+tmp/
