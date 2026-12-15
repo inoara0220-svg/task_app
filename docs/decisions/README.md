@@ -44,3 +44,4 @@
 | [0030](0030-dev-in-container.md) | 開発中の API サーバーも、Docker Compose のコンテナの中で動かす | 決定 | 2026-12-11 |
 | [0031](0031-multi-stage-dockerfile.md) | API サーバーの開発用と本番用のイメージを、1つの Dockerfile の中で段に分けて作る | 決定 | 2026-12-11 |
 | [0032](0032-distroless-base.md) | 本番用のイメージの土台は、distroless の static にする | 決定 | 2026-12-11 |
+| [0033](0033-sqlc-pgx.md) | DB とのやりとりのコードを、SQL から sqlc で生成し、pgx で DB に送る | 決定 | 2026-12-15 |
