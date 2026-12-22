@@ -26,7 +26,13 @@ func main() {
 		log.Fatal("ALLOWED_ORIGIN is not set")
 	}
 
-	pool, err := pgxpool.New(context.Background(), dbURL)
+	poolConfig, err := pgxpool.ParseConfig(dbURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	poolConfig.MaxConns = 4
+
+	pool, err := pgxpool.NewWithConfig(context.Background(), poolConfig)
 	if err != nil {
 		log.Fatal(err)
 	}
