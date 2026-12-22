@@ -29,8 +29,8 @@ flowchart LR
 
   resend["Resend"]
 
-  browser -->|"example.com"| fe
-  browser -->|"api.example.com<br/>JSON・クッキー"| run
+  browser -->|"kyoyaru.com"| fe
+  browser -->|"api.kyoyaru.com<br/>JSON・クッキー"| run
   sched -->|"定期処理"| run
   run --> pool --> db
   run -->|"送信の依頼"| resend
@@ -90,9 +90,9 @@ API サーバーは、1つの Go のプログラムとして作る（モノリ�
 
 | 用途 | 名前 | 向け先 |
 |---|---|---|
-| フロントエンド | `example.com` | Cloudflare |
-| API サーバー | `api.example.com` | Cloud Run（東京リージョンのドメインマッピング） |
-| メールの送信元 | `mail.example.com` などの送信用サブドメイン | Resend |
+| フロントエンド | `kyoyaru.com` | Cloudflare |
+| API サーバー | `api.kyoyaru.com` | Cloud Run（東京リージョンのドメインマッピング） |
+| メールの送信元 | `mail.kyoyaru.com` などの送信用サブドメイン | Resend |
 
 ドメインの名前は未定である（0021）。
 
@@ -100,8 +100,8 @@ API サーバーは、1つの Go のプログラムとして作る（モノリ�
 
 ### 画面とデータ
 
-1. ブラウザは、`example.com` から静的なファイルを受け取る。どの URL が来ても同じ `index.html` を返す（0012）
-2. 画面はブラウザで組み立て、データは `api.example.com` の API から JSON で受け取る（0010）
+1. ブラウザは、`kyoyaru.com` から静的なファイルを受け取る。どの URL が来ても同じ `index.html` を返す（0012）
+2. 画面はブラウザで組み立て、データは `api.kyoyaru.com` の API から JSON で受け取る（0010）
 3. ログイン状態は、クッキーで API サーバーに伝える。フロントエンドと API サーバーは同じサイトだがオリジンが違うので、API サーバーで CORS を設定する（0010、0021）
 4. API サーバーは、Supavisor を通して PostgreSQL に接続する。Supabase の Data API は無効にし、データベースに接続するのは API サーバーとバックアップだけにする（0018）
 

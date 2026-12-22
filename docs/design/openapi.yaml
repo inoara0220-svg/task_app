@@ -56,7 +56,7 @@ info:
 servers:
   - url: http://localhost:8080
     description: 手元の開発環境（ポートは環境構築で決める）
-  - url: https://api.example.com
+  - url: https://api.kyoyaru.com
     description: 本番（ドメインの名前は未定。0021）
 
 security:
