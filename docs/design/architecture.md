@@ -69,7 +69,7 @@ flowchart LR
 
 | パーツ | 技術 | 置き場所 | 判断の記録 |
 |---|---|---|---|
-| フロントエンド | React、Vite（SPA） | Cloudflare | 0010、0012、0015 |
+| フロントエンド | React、Vite（SPA） | Cloudflare Workers | 0010、0012、0015、0042 |
 | API サーバー | Go | Cloud Run（asia-northeast1） | 0010、0013、0017 |
 | データベース | PostgreSQL | Supabase（ap-northeast-1） | 0014、0018 |
 | メールの送信 | | Resend | 0006、0019 |
@@ -130,7 +130,6 @@ Cloud Scheduler から呼ぶ処理は、2回呼ばれても結果が変わらな
 
 | 決めること | 判断の記録 |
 |---|---|
-| Cloudflare で Pages と Workers のどちらを使うか | 0015 |
 | CI/CD のワークフローの中身 | 0016、0017 |
 | プレビュー URL のフロントエンドが、どの API サーバーとデータベースにつなぐか（`*.workers.dev` などのドメインでは、本番の API とは別のサイトになり、クッキーがサードパーティクッキーとして扱われる） | 0016、0017、0021 |
 | バックアップの保管先 | 0018 |
