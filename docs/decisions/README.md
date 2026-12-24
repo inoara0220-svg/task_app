@@ -53,3 +53,4 @@
 | [0039](0039-pr-and-ci.md) | main への変更は PR で入れ、CI が通ったものだけをマージする | 決定 | 2026-12-22 |
 | [0040](0040-supavisor-session-mode.md) | API サーバーから本番の DB へは、Supavisor のセッションのモードでつなぐ | 決定 | 2026-12-22 |
 | [0041](0041-cloud-run-settings.md) | API サーバーの Cloud Run の設定 | 決定 | 2026-12-23 |
+| [0042](0042-cloudflare-workers-static-assets.md) | フロントエンドは Cloudflare Workers の静的アセットで配信する | 決定 | 2026-12-24 |
