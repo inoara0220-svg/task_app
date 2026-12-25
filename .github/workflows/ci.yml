@@ -87,3 +87,29 @@ jobs:
       - run: pnpm exec wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+  deploy-api:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: backend
+    runs-on: ubuntu-latest
+    concurrency: deploy-api
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/964834319244/locations/global/workloadIdentityPools/github/providers/github-actions
+          service_account: kyoyaru-deploy@kyoyaru.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker asia-northeast1-docker.pkg.dev --quiet
+      - run: echo "IMAGE=asia-northeast1-docker.pkg.dev/kyoyaru/kyoyaru/api:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - run: docker build --target prod -t "$IMAGE" .
+      - run: docker push "$IMAGE"
+      - run: gcloud run deploy api --image="$IMAGE" --region=asia-northeast1 --quiet
