@@ -171,7 +171,7 @@ paths:
 
         S-09 の入力欄に最初から入れておく Google の名前の渡し方は、詳細設計で決める。
 
-        `purpose=reauth` で始めたときは、上の表の代わりに次のとおりにする。ID トークンの `sub` がログインしている本人の `google_sub` と同じで、`auth_time` が数分以内なら、今のログイン状態（sessions の行）の `reauthenticated_at` に時刻を入れて、元の画面（S-17 か S-18）に戻す。違えば記録せずに元の画面に戻し、「確認できませんでした」と出す。
+        `purpose=reauth` で始めたときは、上の表の代わりに次のとおりにする。ID トークンの `sub` がログインしている本人の `google_sub` と同じで、`auth_time`（Google でパスワードを入れた時刻）が10分以内なら、今のログイン状態（sessions の行）の `reauthenticated_at` に時刻を入れて、元の画面（S-17 か S-18）に戻す。違えば記録せずに元の画面に戻し、「確認できませんでした」と出す。
       security: []
       parameters:
         - { name: code, in: query, schema: { type: string } }
@@ -464,7 +464,7 @@ paths:
       operationId: deleteMe
       summary: 退会する
       description: |
-        確かめ直し（`POST /me/reauth`、または `GET /auth/google?purpose=reauth`）から数分以内でなければ断る。users の行を消し、関係する行は `ON DELETE CASCADE` で一緒に消える（0025）。クッキーを消すように返す。
+        確かめ直し（`POST /me/reauth`、または `GET /auth/google?purpose=reauth`）から10分以内でなければ断る。users の行を消し、関係する行は `ON DELETE CASCADE` で一緒に消える（0025）。クッキーを消すように返す。
 
         - 403 `reauth_required`：確かめ直していない、または数分を過ぎた
         - 403 `demo_not_allowed`：お試しアカウント
@@ -479,7 +479,7 @@ paths:
       operationId: reauthenticate
       summary: パスワードで本人だと確かめ直す
       description: |
-        メールアドレスの変更と退会の前に、操作しているのが本人であることを、パスワードでもう一度確かめる（要件定義書のセキュリティ）。成功したら、今のログイン状態（sessions の行）の `reauthenticated_at` に時刻を入れる。Google だけで登録した人は、`GET /auth/google?purpose=reauth` を使う。何分以内を有効にするかは詳細設計で決める。
+        メールアドレスの変更と退会の前に、操作しているのが本人であることを、パスワードでもう一度確かめる（要件定義書のセキュリティ）。成功したら、今のログイン状態（sessions の行）の `reauthenticated_at` に時刻を入れる。Google だけで登録した人は、`GET /auth/google?purpose=reauth` を使う。有効なのは、確かめ直してから10分以内にする。新しいアドレスを打つか、退会の確認を押すだけなので10分あれば足り、それより長いと、確かめ直したあと端末を置いて離れたすきに他人が操作できる時間が延びるため。
 
         - 403 `wrong_password`：パスワードが違う。ログインの失敗と同じく `failed_login_count` を数える
         - 403 `no_password`：パスワードを持っていない（Google だけで登録した人）
@@ -505,7 +505,7 @@ paths:
       operationId: requestEmailChange
       summary: メールアドレスの変更を申し込む
       description: |
-        確かめ直しから数分以内でなければ断る。新しいアドレスに確認メールを送り（email_tokens の `change_email`）、リンクを開くまでは変えない（F-04）。
+        確かめ直しから10分以内でなければ断る。新しいアドレスに確認メールを送り（email_tokens の `change_email`）、リンクを開くまでは変えない（F-04）。
         新しいアドレスがほかのユーザーに使われていても、返事は同じ 204 にし、そのアドレスに「このアドレスはすでに使われています」というメールを送る（登録されているかを調べられないようにするため）。
 
         - 400 `invalid_email`
