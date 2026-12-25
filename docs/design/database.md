@@ -172,7 +172,7 @@ users の行には3種類ある。
 |---|---|---|---|
 | id | bigint | PRIMARY KEY | ユーザーの番号 |
 | email | text | UNIQUE、`CHECK (email = lower(email))` | メールアドレス。大文字と小文字で別人にならないよう、小文字にそろえて保存する。お試しとサンプルは空 |
-| password_hash | text | | ハッシュにしたパスワード。Google だけで登録した人と、お試し・サンプルは空 |
+| password_hash | text | | ハッシュにしたパスワード（Argon2id。方式・設定・ソルトも一緒に入れた形、0045）。Google だけで登録した人と、お試し・サンプルは空 |
 | google_sub | text | UNIQUE | Google のユーザーの ID。Google を使わない人は空 |
 | email_verified_at | timestamptz | | メールアドレスの確認が済んだ時刻。済んでいなければ空 |
 | failed_login_count | integer | NOT NULL、`DEFAULT 0`、`CHECK (failed_login_count >= 0)` | 続けてログインに失敗した回数。成功したら0に戻す |

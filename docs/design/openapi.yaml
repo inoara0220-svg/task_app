@@ -14,6 +14,7 @@ info:
     - 「今日」は、サーバーの時計の今の時刻を、そのユーザーのタイムゾーン（`users.time_zone`）で日付に直したものとする。フロントエンドからは日付を送らない（0002）
     - ログイン状態はクッキーで送る。ログインに成功したら、サーバーは sessions に行を作り、`Set-Cookie` でクッキーを渡す。クッキーの属性と期限は、下の `securitySchemes` の `session` に書く
     - ログインした状態を作る API（`POST /auth/login`、`POST /auth/verify-email`、`POST /auth/google/signup`、`POST /auth/demo-login`）の成功の返事は、204（中身なし）にする。ログインの後に開く画面は、どれも開いたときに `GET /me` を呼ぶので、返事に自分の情報を入れても使われないため。ただし `POST /auth/verify-email` は、登録の確認とメールアドレスの変更の確認のどちらだったかを返すために 200 にする（S-06 の移り先が変わるため）
+    - パスワードは8文字以上、128文字以下にする。下限は要件定義書のとおり。上限は、NIST の指針の「少なくとも64文字は受け付ける」より余裕のある数にした。上限を付けるのは、ほかの入力と同じく、際限なく大きいものを受け取らないため。保存の方式は 0045
     - 登録されているメールアドレスかどうかを、他人に調べられないようにする。登録・確認メールの再送・パスワードの再設定の申請は、アドレスの状態に関係なく同じ返事にし、違いはそのアドレスに送るメールの中身で伝える
 
     ## 公開範囲に入っているか
@@ -107,7 +108,7 @@ paths:
               properties:
                 user_name: { type: string, minLength: 1 }
                 email: { type: string, format: email }
-                password: { type: string, minLength: 8 }
+                password: { type: string, minLength: 8, maxLength: 128 }
                 time_zone: { $ref: '#/components/schemas/TimeZone' }
             example:
               user_name: あらた
@@ -322,7 +323,7 @@ paths:
               required: [token, password]
               properties:
                 token: { type: string }
-                password: { type: string, minLength: 8 }
+                password: { type: string, minLength: 8, maxLength: 128 }
       responses:
         '204': { description: 再設定した }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -338,11 +339,17 @@ paths:
         | 順番 | 確かめること | だめなとき |
         |---|---|---|
         | 1 | `locked_until` が過ぎているか | 429 `too_many_attempts` |
-        | 2 | アドレスとパスワードが合っているか（Google だけの人は照らすパスワードがないので合わない） | 401 `invalid_credentials`。`failed_login_count` を1増やし、決まった回数に届いたら `locked_until` を入れる（回数と時間は詳細設計） |
+        | 2 | アドレスとパスワードが合っているか（Google だけの人は照らすパスワードがないので合わない） | 401 `invalid_credentials`。`failed_login_count` を1増やし、10回に届いたら `locked_until` を15分後にして、回数を0に戻す |
         | 3 | メールアドレスの確認が済んでいるか | 403 `email_not_verified`（フロントエンドは S-03 に移る） |
-        | 4 | 成功 | `failed_login_count` を0に戻し、ログインした状態を作る |
+        | 4 | 成功 | `failed_login_count` を0に、`locked_until` を空に戻し、ログインした状態を作る |
 
         3 を 2 の後にするのは、パスワードが合っていない人に確認前だと教えると、登録されていることが分かってしまうため。
+
+        1 で断るときは、パスワードを照らさず、回数も増やさない。
+
+        10回・15分にするのは、本人が打ち間違えで止まることはまずなく、他人がそのアドレスで何度も間違えて止められても、少し待てば戻れるため。それでも総当たりは1日に1000回ほどまで落ち、8文字以上のパスワードを当てるのは現実的でなくなる。
+
+        パスワードの照らし合わせ（0045）は、かかる時間が中身によって変わらない比べ方にする。アドレスが登録されていないときや、Google だけの人のときも、ダミーの値で同じ重さの計算をしてから断る。返事までの時間の差で、登録されているかを調べられないようにするため（共通の決まり）。
       security: []
       requestBody:
         required: true
@@ -543,7 +550,7 @@ paths:
               required: [current_password, new_password]
               properties:
                 current_password: { type: string }
-                new_password: { type: string, minLength: 8 }
+                new_password: { type: string, minLength: 8, maxLength: 128 }
       responses:
         '204': { description: 変えた }
         '400': { $ref: '#/components/responses/BadRequest' }
